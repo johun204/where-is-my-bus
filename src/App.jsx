@@ -322,7 +322,8 @@ export default function App() {
       setTrackStat(info);
       setPopup(null);
       setStopPop(null);
-      setAutoRouteId(null);
+      // 예전 "자동 선택" 기능의 잔재(setAutoRouteId)는 상태가 이미 삭제됐는데 호출만 남아 있어
+      // 추적을 시작할 때마다 ReferenceError 가 콘솔에 찍혔고 map.setLevel(4) 까지 건너뛰었다.
       if (map && map.getLevel() > 5) map.setLevel(4);
     },
     [exitFollow, map],
