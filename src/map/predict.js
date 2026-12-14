@@ -57,16 +57,34 @@ export function createTrack({ along = 0, fixWall = 0, v = 0, stopFlag = 0 } = {}
     stopFlag: stopped ? 1 : 0,
     dwellStop: stopped ? along : null, // 서 있는 정류장의 경로상 위치
     dwellSince: stopped ? fixWall : null,
+    recent: [{ a: along, t: fixWall }], // 장기 예측용 최근 실측(잡음에 강한 평균속도 산출)
+    vSlow: stopped ? 0 : clamp(v, V_MIN, V_MAX),
   };
+}
+
+// 최근 실측으로 낸 '잡음에 강한' 평균속도. 긴 공백 예측에만 쓴다.
+function slowSpeed(recent, fallback) {
+  if (!recent || recent.length < 2) return fallback;
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  const span = (last.t - first.t) / 1000;
+  if (span < 8) return fallback; // 짧은 구간은 잡음이 크다
+  return clamp((last.a - first.a) / span, V_MIN, V_MAX);
 }
 
 /**
  * 지금 이 순간의 위치·속도 (상태를 바꾸지 않는다).
  * 실측 이후 MAX_EXTRAP_S 까지만 전진 — API 가 죽어도 마커가 무한정 앞서지 않게.
+ *
+ * 실무에서 dataTm 은 흔히 10~30초 전 값이다(실측 확인: 10~32초, 간혹 90초+).
+ * 그만큼 긴 구간을 순간속도로 곱하면 속도 잡음(±2m/s)이 수십 m 앞섬으로 커지므로,
+ * 6초를 넘는 예측은 '최근 실측 평균속도 + 3.5m/s' 를 상한으로 둔다(급가속은 허용, 스파이크만 억제).
  */
 export function predictAt(st, nowWall) {
   const dt = clamp((nowWall - st.fixWall) / 1000, 0, MAX_EXTRAP_S);
-  return { pDes: st.s + st.v * dt, vEst: st.v, dt };
+  let v = st.v;
+  if (dt > 6 && Number.isFinite(st.vSlow)) v = Math.min(v, Math.max(st.vSlow, 0) + 3.5);
+  return { pDes: st.s + v * dt, vEst: st.v, dt };
 }
 
 /**
@@ -142,6 +160,7 @@ export function updateTrack(prev, obs) {
   //      (정차시간이 섞인 평균속도는 출발을 몇 초씩 늦게 알려 준다).
   const moved = Math.abs(z - prev.measAlong);
   const still = stopFlag === 1 || (rawDt >= STILL_MIN_DT && moved < STILL_M);
+  const recent = [...(prev.recent || []), { a: z, t: obs.fixWall }].slice(-6);
 
   return {
     s,
@@ -155,6 +174,8 @@ export function updateTrack(prev, obs) {
     stopFlag,
     dwellStop,
     dwellSince,
+    recent,
+    vSlow: stopFlag === 1 && v === 0 ? 0 : slowSpeed(recent, v),
   };
 }
 

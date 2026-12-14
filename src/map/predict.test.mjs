@@ -145,6 +145,27 @@ assert.ok(V_STOP > 0, '표시용 임계값 export');
   assert.ok(Math.abs(vAvg - trueV) < 1.5, `속도 수렴 ${vAvg.toFixed(2)} ≈ ${trueV}`);
 }
 
+// ── 실측 지연이 길 때(실무 dataTm 은 10~30초 전) 속도 스파이크가 그대로 곱해지지 않는다
+{
+  let st = createTrack({ along: 0, fixWall: T, v: 2 });
+  for (let i = 1; i <= 4; i++) {
+    st = updateTrack(st, { along: i * 20, fixWall: T + i * 10_000, stopFlag: 0, stopAlongs: noStops });
+  }
+  const spiked = { ...st, v: 11 }; // GPS 잡음으로 순간속도만 11m/s 로 튄 상태
+  const p = predictAt(spiked, spiked.fixWall + 20_000).pDes;
+  assert.ok(p < spiked.s + 11 * 20, `스파이크 억제: ${p.toFixed(0)} < ${(spiked.s + 220).toFixed(0)}`);
+  assert.ok(p > spiked.s + 1.5 * 20, `그래도 최근 평균 근처는 간다: ${p.toFixed(0)}`);
+  // 빠른 버스(광역)는 상한이 걸리지 않는다
+  let fast = createTrack({ along: 0, fixWall: T, v: 20 });
+  for (let i = 1; i <= 4; i++) {
+    fast = updateTrack(fast, { along: i * 200, fixWall: T + i * 10_000, stopFlag: 0, stopAlongs: noStops });
+  }
+  assert.ok(
+    Math.abs(predictAt(fast, fast.fixWall + 20_000).pDes - (fast.s + 20 * 20)) < 5,
+    '고속에서는 상한이 걸리지 않음',
+  );
+}
+
 // ── 불변식: 어떤 조합에서도 NaN 이나 음수 분산이 나오지 않는다
 for (const flag of [0, 1]) {
   for (const v of [0, 0.5, 3, 12, 40]) {
