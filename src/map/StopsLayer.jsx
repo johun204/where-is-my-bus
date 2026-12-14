@@ -6,6 +6,9 @@ const MAX_LEVEL = 4; // 이 레벨 이하(더 확대)에서만 정류장 마커 
 const NAME_LEVEL = 3; // 정류장 이름은 이 레벨 이하에서만 (레벨4는 너무 많아 겹침)
 const MAX_RADIUS = 1000; // getStationByPos 반경 상한(m)
 const LABEL_OFF = 20; // 마커 중심 ~ 이름 라벨 중심 거리(px)
+// 추적 중에는 useBusMarkers 가 80ms 마다 setCenter → idle 이 계속 발생한다.
+// 화면 이동마다 /api/stops 를 부르면 호출 한도를 금방 쓰므로 최소 간격을 둔다.
+const MIN_FETCH_MS = 3000;
 
 // 가장 가까운 다른 정류장 방향 ≈ 도로 방향. 그 수직으로(라벨이 노선과 안 겹치게) 라벨 배치.
 function labelOffset(s, all) {
@@ -54,6 +57,8 @@ export function StopsLayer({ map, onStopClick, pickedArsId }) {
     let alive = true;
     let lastKey = '';
     let timer = 0;
+    let retry = 0;
+    let lastFetch = 0;
 
     function clearAll() {
       for (const ov of markers.values()) ov.setMap(null);
@@ -73,6 +78,7 @@ export function StopsLayer({ map, onStopClick, pickedArsId }) {
         clearAll();
         return;
       }
+      if (document.visibilityState === 'hidden') return; // 백그라운드에서는 부르지 않는다
       const c = map.getCenter();
       const b = map.getBounds();
       if (!b || !c) return;
@@ -89,7 +95,14 @@ export function StopsLayer({ map, onStopClick, pickedArsId }) {
       );
       const key = `${c.getLat().toFixed(4)},${c.getLng().toFixed(4)},${r}`;
       if (key === lastKey) return;
+      const wait = MIN_FETCH_MS - (Date.now() - lastFetch);
+      if (wait > 0) {
+        clearTimeout(retry);
+        retry = setTimeout(refresh, wait);
+        return;
+      }
       lastKey = key;
+      lastFetch = Date.now();
 
       let list;
       try {
@@ -99,9 +112,13 @@ export function StopsLayer({ map, onStopClick, pickedArsId }) {
         const d = await res.json();
         list = Array.isArray(d.stops) ? d.stops : null;
       } catch {
+        lastKey = ''; // 실패하면 다음 idle 에서 다시 시도
         return;
       }
-      if (!alive || !list) return;
+      if (!alive || !list) {
+        if (!list) lastKey = '';
+        return;
+      }
 
       const seen = new Set();
       for (const s of list) {
@@ -162,6 +179,7 @@ export function StopsLayer({ map, onStopClick, pickedArsId }) {
     return () => {
       alive = false;
       clearTimeout(timer);
+      clearTimeout(retry);
       kakao.maps.event.removeListener(map, 'idle', onIdle);
       document.body.classList.remove('hide-stop-names');
       clearAll();

@@ -160,6 +160,27 @@ export function sidxFor(stopAlongs, along) {
   return lo;
 }
 
+/**
+ * stopAlongs(오름차순)에서 along 과 가장 가까운 정류장의 경로상 위치.
+ * maxDist(m) 보다 멀면 null — 정류장에 서 있지 않은 버스를 엉뚱한 곳에 붙이지 않는다.
+ *
+ * (예전에는 섬세한 "sectOrd 번째 정류장" 인덱스로 스냅해서 1-based/0-based 가 어긋나면
+ *  다음 정류장(≈400m 앞)으로 당길 수 있었다. 최근접 + 거리 상한이면 그 위험이 없다.)
+ */
+export function nearestStopAlong(stopAlongs, along, maxDist = 90) {
+  if (!stopAlongs?.length || !Number.isFinite(along)) return null;
+  let best = null;
+  let bestD = Infinity;
+  for (let i = 0; i < stopAlongs.length; i++) {
+    const d = Math.abs(stopAlongs[i] - along);
+    if (d < bestD) {
+      bestD = d;
+      best = stopAlongs[i];
+    }
+  }
+  return bestD <= maxDist ? best : null;
+}
+
 // --- 내부 ---
 function closestOnSeg(a, b, p, tMin = 0) {
   // 짧은 구간이라 위도 보정한 평면 근사로 충분

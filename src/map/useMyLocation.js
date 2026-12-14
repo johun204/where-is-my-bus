@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { haversine } from './busPath';
+import { WALK_MAX_V, WALK_MIN_V } from './catchBus';
 import { createMyLocation } from './myLocation';
 
-const WALK_WINDOW_MS = 20000; // 보행속도 계산에 쓰는 최근 구간
-const WALK_MIN_V = 0.4; // m/s 이 미만이면 '멈춰 있음'(null)
-const WALK_MAX_V = 2.2; // m/s 이보다 빠르면 도보가 아님 → 상한으로 자름
+// 보행속도 판정
+//  - 정지 중 GPS 지터(5~10m/20s)만으로 0.25~0.5m/s 가 나오면 "걷는 중 0.4m/s"로 잡혀
+//    승차확률이 37%까지 떨어졌다. 그래서 '최근 8초 동안 3m 이상 실제로 움직였는가'를
+//    먼저 보고, 아니면 아예 정지(보행속도 없음 → 평균 보폭 1.25m/s)로 본다.
+//  - 상태가 바뀔 때는 최소 HOLD_MS 만큼 유지해 판정이 깜빡이지 않게 한다(히스테리시스).
+const WALK_WINDOW_MS = 20000; // 속도 계산에 쓰는 최근 구간
+const STILL_WINDOW_MS = 8000; // 정지 판정을 보는 구간
+const STILL_DISP_M = 3; // m 이 구간에서 이만큼도 안 움직였으면 정지
+const HOLD_MS = 5000; // s 판정 유지 최소 시간
 
 /**
  * 현위치를 계속(watchPosition) 추적한다.
@@ -101,6 +108,8 @@ export function useMyLocation(map, onHeading, noInitCenter = false) {
 
     let lastPos = null;
     const track = []; // 보행속도용 최근 좌표 샘플
+    let moving = false; // 히스테리시스가 걸린 '걷는 중' 판정
+    let movingSince = 0;
 
     function onPos(p) {
       const next = { lat: p.coords.latitude, lng: p.coords.longitude };
@@ -108,21 +117,31 @@ export function useMyLocation(map, onHeading, noInitCenter = false) {
       if (!overlay) overlay = createMyLocation(map, lastLL);
       else overlay.setPosition(lastLL);
 
-      // 보행속도: 브라우저가 coords.speed 를 주면 그게 가장 정확하고,
-      // 없으면 최근 20초 이동거리로 낸다.
+      // 보행속도: 먼저 '정말 움직였는지'를 본다(정지 중 GPS 드리프트 차단).
       const now = Date.now();
       track.push({ ...next, t: now });
       while (track.length > 1 && now - track[0].t > WALK_WINDOW_MS) track.shift();
-      let v = Number.isFinite(p.coords.speed) && p.coords.speed >= 0 ? p.coords.speed : null;
-      if (v == null && track.length > 1) {
-        const dt = (now - track[0].t) / 1000;
-        if (dt > 3) {
-          let d = 0;
-          for (let i = 1; i < track.length; i++) d += haversine(track[i - 1], track[i]);
-          v = d / dt;
+      const recent = track.filter((s) => now - s.t <= STILL_WINDOW_MS);
+      const disp =
+        recent.length > 1 ? haversine(recent[0], recent[recent.length - 1]) : 0;
+      const wantMoving = disp >= STILL_DISP_M || (Number.isFinite(p.coords.speed) && p.coords.speed >= WALK_MIN_V);
+      if (wantMoving !== moving && now - movingSince >= HOLD_MS) {
+        moving = wantMoving;
+        movingSince = now;
+      }
+      let v = null;
+      if (moving) {
+        if (Number.isFinite(p.coords.speed) && p.coords.speed > 0) v = p.coords.speed;
+        else {
+          const dt = (now - track[0].t) / 1000;
+          if (dt > 3) {
+            let d = 0;
+            for (let i = 1; i < track.length; i++) d += haversine(track[i - 1], track[i]);
+            v = d / dt;
+          }
         }
       }
-      const walk = v != null && v >= WALK_MIN_V ? Math.min(v, WALK_MAX_V) : null;
+      const walk = v == null ? null : Math.min(WALK_MAX_V, Math.max(WALK_MIN_V, v));
       setWalkSpeed((prev) => {
         const r = walk == null ? null : Math.round(walk * 10) / 10;
         return r === prev ? prev : r;

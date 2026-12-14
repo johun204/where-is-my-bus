@@ -3,8 +3,33 @@ import sys
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 
-sys.path.insert(0, os.path.dirname(__file__))  # Vercel은 함수 디렉터리를 sys.path에 안 넣음
-from _util import UpstreamError, fetch, send
+sys.path.insert(0, os.path.dirname(__file__))  # Vercel은 함수 디렉터리에 sys.path를 넣지 않음
+from _util import UpstreamError, as_float, as_int, fetch, send
+
+
+def _stop(it):
+    """itemList 하나 → 정류장 dict. 좌표·순번이 성하지 않으면 None."""
+    lat = as_float(it.get("gpsY"))
+    lng = as_float(it.get("gpsX"))
+    ord_ = as_int(it.get("seq"))
+    if lat is None or lng is None or lat == 0 or lng == 0 or ord_ is None:
+        return None
+    return {
+        "ord": ord_,
+        "name": it.get("stationNm"),
+        "arsId": (it.get("arsId") or "").strip() or None,
+        "lat": lat,
+        "lng": lng,
+    }
+
+
+def _shape_point(it):
+    """노선 형상(getRoutePath) 점 → [lng, lat]."""
+    lat = as_float(it.get("gpsY"))
+    lng = as_float(it.get("gpsX"))
+    if lat is None or lng is None or lat == 0 or lng == 0:
+        return None
+    return (as_int(it.get("no"), 0) or 0, [lng, lat])
 
 
 class handler(BaseHTTPRequestHandler):
@@ -25,53 +50,54 @@ class handler(BaseHTTPRequestHandler):
             items = fetch(
                 "busRouteInfo/getBusRouteList", {"strSrch": route_no}, ttl=600
             )
-            results = [
-                {
-                    "routeId": it["busRouteId"],
-                    "routeNo": it["busRouteNm"],
-                    "routeTp": it.get("routeType"),
-                    "start": it.get("stStationNm"),
-                    "end": it.get("edStationNm"),
-                }
-                for it in items
-                if it.get("busRouteId")
-            ]
+            results = []
+            for it in items:
+                try:
+                    if not it.get("busRouteId"):
+                        continue
+                    results.append(
+                        {
+                            "routeId": it["busRouteId"],
+                            "routeNo": it.get("busRouteNm"),
+                            "routeTp": it.get("routeType"),
+                            "start": it.get("stStationNm"),
+                            "end": it.get("edStationNm"),
+                        }
+                    )
+                except Exception:
+                    continue  # 불량 아이템만 버린다
             return send(self, {"results": results}, ttl=600)
 
         if route_id:  # 정류장 점마커(getStaionByRoute) + 도로 형상 Polyline(getRoutePath)
             stop_items = fetch(
                 "busRouteInfo/getStaionByRoute", {"busRouteId": route_id}, ttl=86400
             )
-            stops = sorted(
-                (
-                    {
-                        "ord": int(it["seq"]),
-                        "name": it.get("stationNm"),
-                        "arsId": it.get("arsId"),
-                        "lat": float(it["gpsY"]),
-                        "lng": float(it["gpsX"]),
-                    }
-                    for it in stop_items
-                    if it.get("gpsX") not in (None, "", "0")
-                    and it.get("gpsY") not in (None, "", "0")
-                    and it.get("seq")
-                ),
-                key=lambda s: s["ord"],
-            )
+            stops = []
+            for it in stop_items:
+                try:
+                    s = _stop(it)
+                except Exception:
+                    continue
+                if s:
+                    stops.append(s)
+            stops.sort(key=lambda s: s["ord"])
 
             # 도로를 따라가는 실제 노선 형상. 실패하면 정류장 잇기로 폴백.
             try:
                 shape = fetch(
                     "busRouteInfo/getRoutePath", {"busRouteId": route_id}, ttl=86400
                 )
-                path = [
-                    [float(it["gpsX"]), float(it["gpsY"])]
-                    for it in sorted(shape, key=lambda it: int(it.get("no") or 0))
-                    if it.get("gpsX") not in (None, "", "0")
-                    and it.get("gpsY") not in (None, "", "0")
-                ]
             except UpstreamError:
-                path = []
+                shape = []
+            path = []
+            for it in shape:
+                try:
+                    p = _shape_point(it)
+                except Exception:
+                    continue
+                if p:
+                    path.append(p)
+            path = [pt for _, pt in sorted(path, key=lambda x: x[0])]
             if not path:
                 path = [[s["lng"], s["lat"]] for s in stops]
 

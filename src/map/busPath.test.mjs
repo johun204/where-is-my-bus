@@ -4,6 +4,7 @@ import {
   buildPath,
   haversine,
   leadAlong,
+  nearestStopAlong,
   pointAtDistance,
   projectOnPath,
   projectStopsAlong,
@@ -100,5 +101,16 @@ assert.strictEqual(leadAlong(100, 0.2, 10, [150]), 100, 'stopped bus stays');
 assert.strictEqual(sidxFor([0, 100, 200, 300], 150), 2, 'sidx mid');
 assert.strictEqual(sidxFor([0, 100, 200], 0), 0, 'sidx start');
 assert.strictEqual(sidxFor([0, 100, 200], 999), 3, 'sidx past end');
+
+// nearestStopAlong: 정차 스냅용 — 가장 가까운 정류장, 상한 밖이면 null
+const stopsAlong = [0, 420, 860, 1300];
+assert.strictEqual(nearestStopAlong(stopsAlong, 440, 90), 420, '가장 가까운 정류장');
+assert.strictEqual(nearestStopAlong(stopsAlong, 1300, 90), 1300, '정류장 위');
+assert.strictEqual(nearestStopAlong(stopsAlong, 640, 90), null, '정류장 사이(90m 밖) → null');
+assert.strictEqual(nearestStopAlong([], 100, 90), null, '정류장 없음');
+assert.strictEqual(nearestStopAlong(null, 100, 90), null, '배열 없음');
+assert.strictEqual(nearestStopAlong(stopsAlong, NaN, 90), null, '위치 없음');
+// 정류장 두 개 사이의 경계 — 더 가까운 쪽
+assert.strictEqual(nearestStopAlong([100, 200], 160, 90), 200, '160 은 200 에 가깝다');
 
 console.log('busPath.js OK');

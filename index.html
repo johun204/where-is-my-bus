@@ -26,7 +26,12 @@
     <meta property="og:url" content="https://where-is-my-bus-web.vercel.app/" />
     <meta name="twitter:card" content="summary" />
 
-    <script src="//dapi.kakao.com/v2/maps/sdk.js?appkey=%VITE_KAKAO_KEY%&autoload=false"></script>
+    <!-- 카카오 지도 SDK. 로드 실패(광고 차단·오프라인·키 오류)를 App 이 알아챌 수 있게 표시해 둔다.
+         autoload=false → window.kakao.maps.load(cb) 로 직접 초기화한다. -->
+    <script
+      src="//dapi.kakao.com/v2/maps/sdk.js?appkey=%VITE_KAKAO_KEY%&autoload=false"
+      onerror="window.__kakaoLoadError = true"
+    ></script>
   </head>
   <body>
     <div id="root"></div>
